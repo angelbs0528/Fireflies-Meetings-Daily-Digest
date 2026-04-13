@@ -1,0 +1,1280 @@
+{
+  "name": "Fireflies Daily Digest — Multi-User Template",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 19 * * 1-5"
+            }
+          ]
+        }
+      },
+      "id": "1054be0a-ab02-46be-a5ec-c009d71d1347",
+      "name": "Daily 9pm EST",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        -1232,
+        656
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Derive date range using PST — Fireflies interprets date strings in PST\n// Using PST ensures we get today's meetings in Fireflies' own timezone\nconst now = new Date();\n\n// Get today's date in PST (Fireflies server timezone)\nconst filterDate = now.toLocaleDateString('en-CA', { timeZone: 'America/Los_Angeles' });\n\n// toDate = tomorrow in PST to catch any late-day meetings\nconst [year, month, day] = filterDate.split('-').map(Number);\nconst tomorrow = new Date(Date.UTC(year, month - 1, day + 1));\nconst tomorrowDate = tomorrow.toISOString().slice(0, 10);\n\n// Also compute today in EST for display/filtering purposes\nconst todayEST = now.toLocaleDateString('en-CA', { timeZone: 'America/New_York' });\n\nreturn [{ json: { \n  fromDate: filterDate, \n  toDate: tomorrowDate, \n  filterDate: filterDate,\n  todayEST: todayEST\n} }];"
+      },
+      "id": "35619a17-3c87-4751-af72-43cb9c41fdae",
+      "name": "Set Date Range",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -1008,
+        656
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.fireflies.ai/graphql",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer YOUR_FIREFLIES_API_KEY_USER_1"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "query",
+              "value": "={{ `{ transcripts(fromDate: \"${$('Set Date Range').item.json.fromDate}\", toDate: \"${$('Set Date Range').item.json.toDate}\") { id title date duration participants meeting_attendees { displayName email } summary { overview } } }` }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "0a466a8d-9f30-402d-af5d-7a5098e7ad8a",
+      "name": "Fireflies User 1",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -768,
+        256
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Process Fireflies response for User 1's digest\nconst items = $input.all();\nconst seen = new Map();\n\nfor (const item of items) {\n  const transcripts = item.json?.data?.transcripts ?? [];\n  for (const t of transcripts) {\n    if (!t || !t.id) continue;\n    if (!seen.has(t.id)) seen.set(t.id, t);\n  }\n}\n\n// Show ALL meetings from this account's Fireflies key\nconst filtered = Array.from(seen.values());\nconst count = filtered.length;\nconst now = new Date();\n\nconst todayStr = now.toLocaleDateString('en-US', {\n  weekday: 'long', month: 'long', day: 'numeric', year: 'numeric',\n  timeZone: 'America/New_York'\n});\nconst todayShort = now.toLocaleDateString('en-US', {\n  month: 'long', day: 'numeric', year: 'numeric',\n  timeZone: 'America/New_York'\n});\nconst todayWeekday = now.toLocaleDateString('en-US', {\n  weekday: 'long', timeZone: 'America/New_York'\n});\n\nfunction stripMarkdown(text) {\n  if (!text) return '';\n  return text\n    .replace(/\\*\\*(.+?)\\*\\*/g, '$1')\n    .replace(/\\*(.+?)\\*/g, '$1')\n    .replace(/^#{1,6}\\s+/gm, '')\n    .replace(/^[-*]\\s+/gm, '• ')\n    .replace(/__(.+?)__/g, '$1')\n    .trim();\n}\n\nlet digestText = '';\nif (count === 0) {\n  digestText = `🐾 FIREFLIES DIGEST — USER_1\n${todayStr}\n\nNo meetings recorded today.\n\n— Charlie 🐾`;\n} else {\n  digestText = `🐾 FIREFLIES DIGEST — USER_1\n${todayStr} — ${count} call${count !== 1 ? 's' : ''}\n━━━━━━━━━━━━━━━━━━━━━━━━\n\n`;\n  for (const t of filtered) {\n    const title = t.title || 'Untitled Meeting';\n    const duration = t.duration ? Math.round(t.duration / 60) + ' min' : 'Duration unknown';\n    const attendees = (t.meeting_attendees || []).map(a => a.displayName || a.email || '').filter(Boolean).join(', ')\n      || (t.participants || []).join(', ') || 'Unknown';\n    const overview = stripMarkdown(t.summary?.overview || 'No summary available.');\n    digestText += `📋 ${title}\\n👥 ${attendees}\\n⏱ ${duration}\\n\\n${overview}\\n\\n━━━━━━━━━━━━━━━━━━━━━━━━\\n\\n`;\n  }\n  digestText += '— Charlie 🐾';\n}\n\nreturn [{ json: {\n  _noResults: count === 0,\n  _count: count,\n  _digestName: 'User 1',\n  _todayStr: todayStr,\n  _todayShort: todayShort,\n  _todayWeekday: todayWeekday,\n  transcripts: filtered,\n  text: digestText\n} }];"
+      },
+      "id": "17e5666a-afea-4b33-a22b-6bf8959cdbf8",
+      "name": "Process User 1 Transcripts",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -528,
+        256
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Format Telegram chunks — uses Fireflies native overview from Process node\nconst procResult = $('Process User 1 Transcripts').first().json;\nconst count = procResult._count || 0;\n\nif (procResult._noResults || !procResult.text) {\n  return [{\n    json: {\n      text:\n        'Fireflies Digest | ' +\n        (procResult._todayWeekday || 'Today') + ', ' +\n        (procResult._todayShort || '') +\n        '\\n\\nNo calls recorded today.\\n\\n— Charlie 🐾',\n      chunkIndex: 0,\n      totalChunks: 1\n    }\n  }];\n} // ✅ <-- THIS WAS MISSING\n\n// Split into Telegram-safe chunks (4096 char limit)\nconst fullText = procResult.text;\nconst MAX = 4000;\nconst chunks = [];\nlet current = '';\n\nfor (const line of fullText.split('\\n')) {\n  if ((current + '\\n' + line).length > MAX) {\n    if (current) chunks.push(current.trim());\n    current = line;\n  } else {\n    current += (current ? '\\n' : '') + line;\n  }\n}\n\nif (current) chunks.push(current.trim());\n\nreturn chunks.map((chunk, i) => ({\n  json: {\n    text: chunk,\n    chunkIndex: i,\n    totalChunks: chunks.length\n  }\n}));"
+      },
+      "id": "4d1e1c9f-3016-4c6c-9c0d-af7605189df8",
+      "name": "Format User 1 Chunks",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -272,
+        112
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Format HTML email\nconst procResult = $('Process User 1 Transcripts').first().json;\nconst subject = 'Fireflies Digest: User 1 | ' + (procResult._todayWeekday || 'Today') + ', ' + (procResult._todayShort || '');\nconst bodyText = procResult.text || 'No meetings recorded today.';\nconst html = '<html><body><pre style=\"font-family:Arial,sans-serif;font-size:14px;white-space:pre-wrap;\">' + \n  bodyText.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;') + \n  '</pre></body></html>';\nreturn [{ json: { subject, html } }];"
+      },
+      "id": "ecceeb32-1b92-4968-a2dc-65cb5ead6899",
+      "name": "Format User 1 Email",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -272,
+        400
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.telegram.org/botYOUR_TELEGRAM_BOT_TOKEN/sendMessage",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "chat_id",
+              "value": "YOUR_CHAT_ID_USER_1"
+            },
+            {
+              "name": "text",
+              "value": "={{ $json.text || 'No Fireflies digest available for yesterday.' }}"
+            },
+            {
+              "name": "parse_mode",
+              "value": "Markdown"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "dea80aec-8ede-461d-92e6-eb4256469101",
+      "name": "TG User 1",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        0,
+        -48
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.telegram.org/botYOUR_TELEGRAM_BOT_TOKEN/sendMessage",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "chat_id",
+              "value": "YOUR_CHAT_ID_RECIPIENT_A"
+            },
+            {
+              "name": "text",
+              "value": "={{ $json.text || 'No Fireflies digest available for yesterday.' }}"
+            },
+            {
+              "name": "parse_mode",
+              "value": "Markdown"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "bb5fc129-29f0-4851-86b1-a352acd28a93",
+      "name": "TG Recipient A (User 1)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        0,
+        80
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.telegram.org/botYOUR_TELEGRAM_BOT_TOKEN/sendMessage",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "chat_id",
+              "value": "YOUR_CHAT_ID_RECIPIENT_B"
+            },
+            {
+              "name": "text",
+              "value": "={{ $json.text || 'No Fireflies digest available for yesterday.' }}"
+            },
+            {
+              "name": "parse_mode",
+              "value": "Markdown"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "948d5e4a-03d6-481f-83c0-ab34a3f16928",
+      "name": "TG Recipient B (User 1)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        0,
+        160
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.fireflies.ai/graphql",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer YOUR_FIREFLIES_API_KEY_USER_2"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "query",
+              "value": "={{ `{ transcripts(fromDate: \"${$('Set Date Range').item.json.fromDate}\", toDate: \"${$('Set Date Range').item.json.toDate}\") { id title date duration participants meeting_attendees { displayName email } summary { overview } } }` }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "851bb034-c33e-46c2-93ef-95185bc31324",
+      "name": "Fireflies User 2",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -768,
+        768
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Process Fireflies response for USER_2's digest\nconst items = $input.all();\nconst seen = new Map();\n\nfor (const item of items) {\n  const transcripts = item.json?.data?.transcripts ?? [];\n  for (const t of transcripts) {\n    if (!t || !t.id) continue;\n    if (!seen.has(t.id)) seen.set(t.id, t);\n  }\n}\n\n// Show ALL meetings from this account's Fireflies key\nconst filtered = Array.from(seen.values());\nconst count = filtered.length;\nconst now = new Date();\n\nconst todayStr = now.toLocaleDateString('en-US', {\n  weekday: 'long', month: 'long', day: 'numeric', year: 'numeric',\n  timeZone: 'America/New_York'\n});\nconst todayShort = now.toLocaleDateString('en-US', {\n  month: 'long', day: 'numeric', year: 'numeric',\n  timeZone: 'America/New_York'\n});\nconst todayWeekday = now.toLocaleDateString('en-US', {\n  weekday: 'long', timeZone: 'America/New_York'\n});\n\nfunction stripMarkdown(text) {\n  if (!text) return '';\n  return text\n    .replace(/\\*\\*(.+?)\\*\\*/g, '$1')\n    .replace(/\\*(.+?)\\*/g, '$1')\n    .replace(/^#{1,6}\\s+/gm, '')\n    .replace(/^[-*]\\s+/gm, '• ')\n    .replace(/__(.+?)__/g, '$1')\n    .trim();\n}\n\nlet digestText = '';\nif (count === 0) {\n  digestText = `🐾 FIREFLIES DIGEST — USER_2\n${todayStr}\n\nNo meetings recorded today.\n\n— Charlie 🐾`;\n} else {\n  digestText = `🐾 FIREFLIES DIGEST — USER_2\n${todayStr} — ${count} call${count !== 1 ? 's' : ''}\n━━━━━━━━━━━━━━━━━━━━━━━━\n\n`;\n  for (const t of filtered) {\n    const title = t.title || 'Untitled Meeting';\n    const duration = t.duration ? Math.round(t.duration / 60) + ' min' : 'Duration unknown';\n    const attendees = (t.meeting_attendees || []).map(a => a.displayName || a.email || '').filter(Boolean).join(', ')\n      || (t.participants || []).join(', ') || 'Unknown';\n    const overview = stripMarkdown(t.summary?.overview || 'No summary available.');\n    digestText += `📋 ${title}\\n👥 ${attendees}\\n⏱ ${duration}\\n\\n${overview}\\n\\n━━━━━━━━━━━━━━━━━━━━━━━━\\n\\n`;\n  }\n  digestText += '— Charlie 🐾';\n}\n\nreturn [{ json: {\n  _noResults: count === 0,\n  _count: count,\n  _digestName: 'USER_2',\n  _todayStr: todayStr,\n  _todayShort: todayShort,\n  _todayWeekday: todayWeekday,\n  transcripts: filtered,\n  text: digestText\n} }];"
+      },
+      "id": "a4dd5047-8571-490e-8dbf-f2f257aa22ed",
+      "name": "Process User 2 Transcripts",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -528,
+        768
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Format Telegram chunks — uses Fireflies native overview from Process node\nconst procResult = $('Process USER_2 Transcripts').first().json;\nconst count = procResult._count || 0;\n\nif (procResult._noResults || !procResult.text) {\n  return [{\n    json: {\n      text:\n        'Fireflies Digest | ' +\n        (procResult._todayWeekday || 'Today') + ', ' +\n        (procResult._todayShort || '') +\n        '\\n\\nNo calls recorded today.\\n\\n— Charlie 🐾',\n      chunkIndex: 0,\n      totalChunks: 1\n    }\n  }];\n} // ✅ closing brace added\n\n// Split into Telegram-safe chunks (4096 char limit)\nconst fullText = procResult.text;\nconst MAX = 4000;\nconst chunks = [];\nlet current = '';\n\nfor (const line of fullText.split('\\n')) {\n  if ((current + '\\n' + line).length > MAX) {\n    if (current) chunks.push(current.trim());\n    current = line;\n  } else {\n    current += (current ? '\\n' : '') + line;\n  }\n}\n\nif (current) chunks.push(current.trim());\n\nreturn chunks.map((chunk, i) => ({\n  json: {\n    text: chunk,\n    chunkIndex: i,\n    totalChunks: chunks.length\n  }\n}));"
+      },
+      "id": "8a9ca598-3d62-414b-a6a6-0b95ddbbfe0d",
+      "name": "Format User 2 Chunks",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -272,
+        624
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Format HTML email\nconst procResult = $('Process USER_2 Transcripts').first().json;\nconst subject = 'Fireflies Digest: USER_2 | ' + (procResult._todayWeekday || 'Today') + ', ' + (procResult._todayShort || '');\nconst bodyText = procResult.text || 'No meetings recorded today.';\nconst html = '<html><body><pre style=\"font-family:Arial,sans-serif;font-size:14px;white-space:pre-wrap;\">' + \n  bodyText.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;') + \n  '</pre></body></html>';\nreturn [{ json: { subject, html } }];"
+      },
+      "id": "d5b5239d-b20f-44c9-b8ce-78cbe4132eff",
+      "name": "Format User 2 Email",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -272,
+        896
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.telegram.org/botYOUR_TELEGRAM_BOT_TOKEN/sendMessage",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "chat_id",
+              "value": "YOUR_CHAT_ID_RECIPIENT_A"
+            },
+            {
+              "name": "text",
+              "value": "={{ $json.text || 'No Fireflies digest available for yesterday.' }}"
+            },
+            {
+              "name": "parse_mode",
+              "value": "Markdown"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "ed10cc6b-c111-4308-a8c4-eb8abf8aa087",
+      "name": "TG Recipient A (User 2)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        0,
+        560
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.telegram.org/botYOUR_TELEGRAM_BOT_TOKEN/sendMessage",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "chat_id",
+              "value": "YOUR_CHAT_ID_RECIPIENT_B"
+            },
+            {
+              "name": "text",
+              "value": "={{ $json.text || 'No Fireflies digest available for yesterday.' }}"
+            },
+            {
+              "name": "parse_mode",
+              "value": "Markdown"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "5d5d282a-7fed-45d2-978e-d37f8e3f3f55",
+      "name": "TG Recipient B (User 2)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        0,
+        640
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.fireflies.ai/graphql",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer YOUR_FIREFLIES_API_KEY_USER_3"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "query",
+              "value": "={{ `{ transcripts(fromDate: \"${$('Set Date Range').item.json.fromDate}\", toDate: \"${$('Set Date Range').item.json.toDate}\") { id title date duration participants meeting_attendees { displayName email } summary { overview } } }` }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "9048550c-1564-40f4-8738-d4defd68680c",
+      "name": "Fireflies User 3",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -768,
+        1264
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Process Fireflies response for User 3's digest\nconst items = $input.all();\nconst seen = new Map();\n\nfor (const item of items) {\n  const transcripts = item.json?.data?.transcripts ?? [];\n  for (const t of transcripts) {\n    if (!t || !t.id) continue;\n    if (!seen.has(t.id)) seen.set(t.id, t);\n  }\n}\n\n// Show ALL meetings from this account's Fireflies key\nconst filtered = Array.from(seen.values());\nconst count = filtered.length;\nconst now = new Date();\n\nconst todayStr = now.toLocaleDateString('en-US', {\n  weekday: 'long', month: 'long', day: 'numeric', year: 'numeric',\n  timeZone: 'America/New_York'\n});\nconst todayShort = now.toLocaleDateString('en-US', {\n  month: 'long', day: 'numeric', year: 'numeric',\n  timeZone: 'America/New_York'\n});\nconst todayWeekday = now.toLocaleDateString('en-US', {\n  weekday: 'long', timeZone: 'America/New_York'\n});\n\nfunction stripMarkdown(text) {\n  if (!text) return '';\n  return text\n    .replace(/\\*\\*(.+?)\\*\\*/g, '$1')\n    .replace(/\\*(.+?)\\*/g, '$1')\n    .replace(/^#{1,6}\\s+/gm, '')\n    .replace(/^[-*]\\s+/gm, '• ')\n    .replace(/__(.+?)__/g, '$1')\n    .trim();\n}\n\nlet digestText = '';\nif (count === 0) {\n  digestText = `🐾 FIREFLIES DIGEST — USER_3\n${todayStr}\n\nNo meetings recorded today.\n\n— Charlie 🐾`;\n} else {\n  digestText = `🐾 FIREFLIES DIGEST — USER_3\n${todayStr} — ${count} call${count !== 1 ? 's' : ''}\n━━━━━━━━━━━━━━━━━━━━━━━━\n\n`;\n  for (const t of filtered) {\n    const title = t.title || 'Untitled Meeting';\n    const duration = t.duration ? Math.round(t.duration / 60) + ' min' : 'Duration unknown';\n    const attendees = (t.meeting_attendees || []).map(a => a.displayName || a.email || '').filter(Boolean).join(', ')\n      || (t.participants || []).join(', ') || 'Unknown';\n    const overview = stripMarkdown(t.summary?.overview || 'No summary available.');\n    digestText += `📋 ${title}\\n👥 ${attendees}\\n⏱ ${duration}\\n\\n${overview}\\n\\n━━━━━━━━━━━━━━━━━━━━━━━━\\n\\n`;\n  }\n  digestText += '— Charlie 🐾';\n}\n\nreturn [{ json: {\n  _noResults: count === 0,\n  _count: count,\n  _digestName: 'User 3',\n  _todayStr: todayStr,\n  _todayShort: todayShort,\n  _todayWeekday: todayWeekday,\n  transcripts: filtered,\n  text: digestText\n} }];"
+      },
+      "id": "65ce7830-8b1d-4a0d-99e2-e0f293d0718e",
+      "name": "Process User 3 Transcripts",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -528,
+        1264
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Format Telegram chunks — uses Fireflies native overview from Process node\nconst procResult = $('Process User 3 Transcripts').first().json;\nconst count = procResult._count || 0;\n\nif (procResult._noResults || !procResult.text) {\n  return [{\n    json: {\n      text:\n        'Fireflies Digest | ' +\n        (procResult._todayWeekday || 'Today') + ', ' +\n        (procResult._todayShort || '') +\n        '\\n\\nNo calls recorded today.\\n\\n— Charlie 🐾',\n      chunkIndex: 0,\n      totalChunks: 1\n    }\n  }];\n} // ✅ closing brace added\n\n// Split into Telegram-safe chunks (4096 char limit)\nconst fullText = procResult.text;\nconst MAX = 4000;\nconst chunks = [];\nlet current = '';\n\nfor (const line of fullText.split('\\n')) {\n  if ((current + '\\n' + line).length > MAX) {\n    if (current) chunks.push(current.trim());\n    current = line;\n  } else {\n    current += (current ? '\\n' : '') + line;\n  }\n}\n\nif (current) chunks.push(current.trim());\n\nreturn chunks.map((chunk, i) => ({\n  json: {\n    text: chunk,\n    chunkIndex: i,\n    totalChunks: chunks.length\n  }\n}));"
+      },
+      "id": "f71cd2ff-9e69-4802-97a5-417af3680b78",
+      "name": "Format User 3 Chunks",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -272,
+        1120
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Format HTML email\nconst procResult = $('Process User 3 Transcripts').first().json;\nconst subject = 'Fireflies Digest: User 3 | ' + (procResult._todayWeekday || 'Today') + ', ' + (procResult._todayShort || '');\nconst bodyText = procResult.text || 'No meetings recorded today.';\nconst html = '<html><body><pre style=\"font-family:Arial,sans-serif;font-size:14px;white-space:pre-wrap;\">' + \n  bodyText.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;') + \n  '</pre></body></html>';\nreturn [{ json: { subject, html } }];"
+      },
+      "id": "a5bba7e0-3973-45d3-be82-ef7ab3a336d8",
+      "name": "Format User 3 Email",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -272,
+        1408
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.telegram.org/botYOUR_TELEGRAM_BOT_TOKEN/sendMessage",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "chat_id",
+              "value": "YOUR_CHAT_ID_USER_3"
+            },
+            {
+              "name": "text",
+              "value": "={{ $json.text || 'No Fireflies digest available for yesterday.' }}"
+            },
+            {
+              "name": "parse_mode",
+              "value": "Markdown"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "537b6893-1e4c-4793-a4b2-eed1baf7636f",
+      "name": "TG User 3",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        0,
+        1040
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.telegram.org/botYOUR_TELEGRAM_BOT_TOKEN/sendMessage",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "chat_id",
+              "value": "YOUR_CHAT_ID_RECIPIENT_A"
+            },
+            {
+              "name": "text",
+              "value": "={{ $json.text || 'No Fireflies digest available for yesterday.' }}"
+            },
+            {
+              "name": "parse_mode",
+              "value": "Markdown"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "c2c6cbc7-1fd2-4ab4-b215-e341d2f3b280",
+      "name": "TG Recipient A (User 3)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        0,
+        1120
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.telegram.org/botYOUR_TELEGRAM_BOT_TOKEN/sendMessage",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "chat_id",
+              "value": "YOUR_CHAT_ID_RECIPIENT_B"
+            },
+            {
+              "name": "text",
+              "value": "={{ $json.text || 'No Fireflies digest available for yesterday.' }}"
+            },
+            {
+              "name": "parse_mode",
+              "value": "Markdown"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "6e308f5d-8a23-4ca5-815d-f58670fc931c",
+      "name": "TG Recipient B (User 3)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -48,
+        1152
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.telegram.org/botYOUR_TELEGRAM_BOT_TOKEN/sendMessage",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "chat_id",
+              "value": "YOUR_CHAT_ID_USER_3"
+            },
+            {
+              "name": "text",
+              "value": "={{ $json.text || 'No Fireflies digest available for yesterday.' }}"
+            },
+            {
+              "name": "parse_mode",
+              "value": "Markdown"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "65853138-d78d-4379-8a50-5739030eaf2a",
+      "name": "TG User 3 (User 1)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        0,
+        272
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.telegram.org/botYOUR_TELEGRAM_BOT_TOKEN/sendMessage",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "chat_id",
+              "value": "YOUR_CHAT_ID_USER_1"
+            },
+            {
+              "name": "text",
+              "value": "={{ $json.text || 'No Fireflies digest available for yesterday.' }}"
+            },
+            {
+              "name": "parse_mode",
+              "value": "Markdown"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "85950f65-5807-450a-bdd6-464197f3da2a",
+      "name": "TG User 1 (User 3)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        0,
+        1520
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.telegram.org/botYOUR_TELEGRAM_BOT_TOKEN/sendMessage",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "chat_id",
+              "value": "YOUR_CHAT_ID_USER_1"
+            },
+            {
+              "name": "text",
+              "value": "={{ $json.text || 'No Fireflies digest available for yesterday.' }}"
+            },
+            {
+              "name": "parse_mode",
+              "value": "Markdown"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "24224d9c-dd22-4666-a41d-126ced408b6e",
+      "name": "TG User 1 (User 2)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -128,
+        896
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.telegram.org/botYOUR_TELEGRAM_BOT_TOKEN/sendMessage",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "chat_id",
+              "value": "YOUR_CHAT_ID_USER_3"
+            },
+            {
+              "name": "text",
+              "value": "={{ $json.text || 'No Fireflies digest available for yesterday.' }}"
+            },
+            {
+              "name": "parse_mode",
+              "value": "Markdown"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "64210017-b8f6-4caa-b049-fedad97e8fbd",
+      "name": "TG User 3 (User 2)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        0,
+        960
+      ]
+    },
+    {
+      "parameters": {
+        "sendTo": "user1@example.com",
+        "subject": "={{ $json.subject }}",
+        "message": "={{ $json.html }}",
+        "options": {}
+      },
+      "id": "2c9fb3bb-aaa5-4a47-9266-be40c2f6d8ac",
+      "name": "Send Email user1",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        240,
+        96
+      ],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "YOUR_CREDENTIAL_ID",
+          "name": "Your Gmail Account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "sendTo": "recipientB@example.com",
+        "subject": "={{ $json.subject }}",
+        "message": "={{ $json.html }}",
+        "options": {}
+      },
+      "id": "72bc6e00-b90f-4693-8090-5ea020a4ee18",
+      "name": "Send Email recipientB-user1",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        240,
+        272
+      ],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "YOUR_CREDENTIAL_ID",
+          "name": "Your Gmail Account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "sendTo": "recipientC@example.com",
+        "subject": "={{ $json.subject }}",
+        "message": "={{ $json.html }}",
+        "options": {}
+      },
+      "id": "c13b0530-9095-4a3d-a72a-cf5d357e109a",
+      "name": "Send Email recipientC-user1",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        256,
+        432
+      ],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "YOUR_CREDENTIAL_ID",
+          "name": "Your Gmail Account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "sendTo": "user2@example.com",
+        "subject": "={{ $json.subject }}",
+        "message": "={{ $json.html }}",
+        "options": {}
+      },
+      "id": "0e0f5ff1-b4a9-4b18-9521-1e01573714a9",
+      "name": "Send Email user2",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        240,
+        768
+      ],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "YOUR_CREDENTIAL_ID",
+          "name": "Your Gmail Account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "sendTo": "recipientA@example.com",
+        "subject": "={{ $json.subject }}",
+        "message": "={{ $json.html }}",
+        "options": {}
+      },
+      "id": "fd92b0f3-c5f3-4367-a0c3-403e9bb4eeb9",
+      "name": "Send Email recipientA-user2",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        240,
+        848
+      ],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "YOUR_CREDENTIAL_ID",
+          "name": "Your Gmail Account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "sendTo": "recipientB@example.com",
+        "subject": "={{ $json.subject }}",
+        "message": "={{ $json.html }}",
+        "options": {}
+      },
+      "id": "39e0e88e-b751-47df-a1ec-a39304848752",
+      "name": "Send Email recipientB-user2",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        240,
+        928
+      ],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "YOUR_CREDENTIAL_ID",
+          "name": "Your Gmail Account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "sendTo": "recipientC@example.com",
+        "subject": "={{ $json.subject }}",
+        "message": "={{ $json.html }}",
+        "options": {}
+      },
+      "id": "8e45dc40-1010-4f26-810f-8f7b80461831",
+      "name": "Send Email recipientC-user2",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        240,
+        1008
+      ],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "YOUR_CREDENTIAL_ID",
+          "name": "Your Gmail Account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "sendTo": "recipientD@example.com",
+        "subject": "={{ $json.subject }}",
+        "message": "={{ $json.html }}",
+        "options": {}
+      },
+      "id": "d8e3bf70-d172-4253-a2e0-5f7038110938",
+      "name": "Send Email recipientD-user2",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        240,
+        1088
+      ],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "YOUR_CREDENTIAL_ID",
+          "name": "Your Gmail Account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "sendTo": "user3@example.com",
+        "subject": "={{ $json.subject }}",
+        "message": "={{ $json.html }}",
+        "options": {}
+      },
+      "id": "36095dab-bd11-443c-992a-e3bacd036c1b",
+      "name": "Send Email user3",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        240,
+        1328
+      ],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "YOUR_CREDENTIAL_ID",
+          "name": "Your Gmail Account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "sendTo": "recipientB@example.com",
+        "subject": "={{ $json.subject }}",
+        "message": "={{ $json.html }}",
+        "options": {}
+      },
+      "id": "77a76feb-b111-4dd1-8577-9f7c84ec4304",
+      "name": "Send Email recipientB-user3",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        240,
+        1488
+      ],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "YOUR_CREDENTIAL_ID",
+          "name": "Your Gmail Account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "sendTo": "recipientC@example.com",
+        "subject": "={{ $json.subject }}",
+        "message": "={{ $json.html }}",
+        "options": {}
+      },
+      "id": "193251c4-9656-4a90-a9a9-5104fb5bd0f3",
+      "name": "Send Email recipientC-user3",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        240,
+        1568
+      ],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "YOUR_CREDENTIAL_ID",
+          "name": "Your Gmail Account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "sendTo": "recipientD@example.com",
+        "subject": "={{ $json.subject }}",
+        "message": "={{ $json.html }}",
+        "options": {}
+      },
+      "id": "83ab0120-6e5e-41f4-b78d-3e33fe9e2abd",
+      "name": "Send Email recipientD-user3",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        240,
+        1680
+      ],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "YOUR_CREDENTIAL_ID",
+          "name": "Your Gmail Account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "sendTo": "recipientD@example.com",
+        "subject": "={{ $json.subject }}",
+        "message": "={{ $json.html }}",
+        "options": {}
+      },
+      "id": "4d2ec2ab-054a-484b-b959-2b7fbfa99ecc",
+      "name": "Send Email recipientD-user1",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        272,
+        544
+      ],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "YOUR_CREDENTIAL_ID",
+          "name": "Your Gmail Account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "sendTo": "recipientA@example.com",
+        "subject": "={{ $json.subject }}",
+        "message": "={{ $json.html }}",
+        "options": {}
+      },
+      "id": "54bf288a-1ac1-4d87-9cad-ecdfa520c04c",
+      "name": "Send Email recipientA-user1",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        240,
+        208
+      ],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "YOUR_CREDENTIAL_ID",
+          "name": "Your Gmail Account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "sendTo": "recipientA@example.com",
+        "subject": "={{ $json.subject }}",
+        "message": "={{ $json.html }}",
+        "options": {}
+      },
+      "id": "f8dc3f7e-4eaa-4c32-abf5-6e5c35c856fe",
+      "name": "Send Email recipientA-user3",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        240,
+        1408
+      ],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "YOUR_CREDENTIAL_ID",
+          "name": "Your Gmail Account"
+        }
+      }
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Set Date Range": {
+      "main": [
+        [
+          {
+            "node": "Fireflies User 1",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Fireflies User 2",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Fireflies User 3",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fireflies User 1": {
+      "main": [
+        [
+          {
+            "node": "Process User 1 Transcripts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format User 1 Chunks": {
+      "main": [
+        [
+          {
+            "node": "TG User 1",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "TG Recipient A (User 1)",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "TG Recipient B (User 1)",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "TG User 3 (User 1)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format User 1 Email": {
+      "main": [
+        [
+          {
+            "node": "Send Email user1",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Send Email recipientB-user1",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Send Email recipientC-user1",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Send Email recipientD-user1",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Send Email recipientA-user1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fireflies User 2": {
+      "main": [
+        [
+          {
+            "node": "Process User 2 Transcripts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format User 2 Chunks": {
+      "main": [
+        [
+          {
+            "node": "TG Recipient A (User 2)",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "TG Recipient B (User 2)",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "TG User 1 (User 2)",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "TG User 3 (User 2)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format User 2 Email": {
+      "main": [
+        [
+          {
+            "node": "Send Email user2",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Send Email recipientA-user2",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Send Email recipientB-user2",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Send Email recipientC-user2",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Send Email recipientD-user2",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fireflies User 3": {
+      "main": [
+        [
+          {
+            "node": "Process User 3 Transcripts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format User 3 Chunks": {
+      "main": [
+        [
+          {
+            "node": "TG User 3",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "TG Recipient A (User 3)",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "TG Recipient B (User 3)",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "TG User 1 (User 3)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format User 3 Email": {
+      "main": [
+        [
+          {
+            "node": "Send Email user3",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Send Email recipientB-user3",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Send Email recipientC-user3",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Send Email recipientD-user3",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Send Email recipientA-user3",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Process User 1 Transcripts": {
+      "main": [
+        [
+          {
+            "node": "Format User 1 Chunks",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Format User 1 Email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Process User 2 Transcripts": {
+      "main": [
+        [
+          {
+            "node": "Format User 2 Chunks",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Format User 2 Email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Process User 3 Transcripts": {
+      "main": [
+        [
+          {
+            "node": "Format User 3 Chunks",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Format User 3 Email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Daily 9pm EST": {
+      "main": [
+        [
+          {
+            "node": "Set Date Range",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false,
+    "callerPolicy": "workflowsFromSameOwner"
+  },
+  "versionId": "",
+  "meta": {
+    "instanceId": ""
+  },
+  "id": "",
+  "tags": []
+}
